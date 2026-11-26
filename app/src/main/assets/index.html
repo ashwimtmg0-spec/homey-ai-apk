@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Homey AI</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body {
+    margin: 0; background: #0f172a; color: #f8fafc;
+    display: flex; flex-direction: column; height: 100vh;
+  }
+  header {
+    background: #1e293b; padding: 12px 14px; display: flex;
+    align-items: center; justify-content: space-between; border-bottom: 1px solid #334155;
+    gap: 8px;
+  }
+  header h1 { font-size: 16px; margin: 0; }
+  select, button {
+    background: #334155; color: #fff; border: none; border-radius: 8px;
+    padding: 8px 10px; font-size: 13px; cursor: pointer;
+  }
+  button.primary { background: #2563eb; font-weight: 600; }
+  button.mic { background: #059669; font-weight: 600; }
+  button.mic.listening { background: #dc2626; }
+  button.active-toggle { background: #7c3aed; }
+  #chat {
+    flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .msg {
+    max-width: 85%; padding: 10px 13px; border-radius: 14px;
+    line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; font-size: 14px;
+  }
+  .user { align-self: flex-end; background: #2563eb; color: #fff; }
+  .ai { align-self: flex-start; background: #1e293b; border: 1px solid #334155; }
+  .sys { align-self: center; background: #172554; color: #93c5fd; font-size: 12px; }
+  .bar {
+    display: flex; gap: 6px; padding: 8px 12px; background: #1e293b;
+    border-top: 1px solid #334155; overflow-x: auto;
+  }
+  .bar button { font-size: 12px; padding: 6px 9px; white-space: nowrap; }
+  #input-area {
+    display: flex; gap: 6px; padding: 10px 12px; background: #0f172a;
+    border-top: 1px solid #1e293b; align-items: center;
+  }
+  #prompt {
+    flex: 1; background: #1e293b; color: #fff; border: 1px solid #334155;
+    border-radius: 10px; padding: 10px 12px; font-size: 14px; outline: none; min-width: 0;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Homey AI</h1>
+  <div style="display:flex; gap:6px; align-items:center;">
+    <select id="mode">
+      <option value="homey">Homey</option>
+      <option value="nepali">Nepali</option>
+      <option value="coder">Coder</option>
+      <option value="study">Study</option>
+    </select>
+    <button id="ttsBtn" onclick="toggleAutoSpeak()">Voice Out: OFF</button>
+    <button onclick="clearChat()">Clear</button>
+  </div>
+</header>
+
+<div id="chat"></div>
+
+<div class="bar">
+  <button onclick="speakLastAI()">Speak Last</button>
+  <button onclick="stopSpeaking()">Stop Voice</button>
+  <button onclick="quickCmd('calc 150*4+50')">Calc</button>
+  <button onclick="showNotes()">Notes</button>
+  <button onclick="showTime()">Time</button>
+  <button onclick="setApiKeyPrompt()">API Key</button>
+</div>
+
+<div id="input-area">
+  <button id="micBtn" class="mic" onclick="toggleMic()">Mic</button>
+  <input id="prompt" type="text" placeholder="Type gara ya Mic thichera bola..." />
+  <button class="primary" onclick="sendMessage()">Send</button>
+</div>
+
+<script>
+const DEFAULT_KEY = "";
+const MODES = {
+  homey: "You are a chill, smart, helpful AI assistant for a friend. Reply in natural Romanized Nepali or English matching the user, keep it clear and concise.",
+  nepali: "तिमी एक सहयोगी नेपाली एआई सहायक हौ। प्रश्नको उत्तर स्पष्ट र उपयोगी नेपालीमा देऊ।",
+  coder: "You are a sharp coding and electronics troubleshooting assistant. Give clean, working code, exact commands, and short explanations.",
+  study: "You are a patient study tutor. Explain concepts step-by-step simply with clear examples."
+};
+
+const chatEl = document.getElementById("chat");
+const promptEl = document.getElementById("prompt");
+const modeEl = document.getElementById("mode");
+const micBtn = document.getElementById("micBtn");
+const ttsBtn = document.getElementById("ttsBtn");
+
+let history = JSON.parse(localStorage.getItem("ai_history") || "[]");
+let notes = JSON.parse(localStorage.getItem("ai_notes") || "[]");
+let autoSpeak = localStorage.getItem("ai_autospeak") === "true";
+let lastAIReply = "";
+
+const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let isListening = false;
+
+function updateTtsBtn() {
+  ttsBtn.textContent = autoSpeak ? "Voice Out: ON" : "Voice Out: OFF";
+  ttsBtn.className = autoSpeak ? "active-toggle" : "";
+}
+
+function toggleAutoSpeak() {
+  autoSpeak = !autoSpeak;
+  localStorage.setItem("ai_autospeak", String(autoSpeak));
+  updateTtsBtn();
+  if (!autoSpeak) stopSpeaking();
+}
+
+function stopSpeaking() {
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function speakText(text) {
+  if (!("speechSynthesis" in window) || !text) return;
+  stopSpeaking();
+  const clean = text.replace(/[*_`#]/g, "").slice(0, 600);
+  const utter = new SpeechSynthesisUtterance(clean);
+  const hasDevanagari = /[\u0900-\u097F]/.test(clean);
+  utter.lang = (modeEl.value === "nepali" || hasDevanagari) ? "ne-NP" : "en-US";
+  utter.rate = 1.0;
+  window.speechSynthesis.speak(utter);
+}
+
+function speakLastAI() {
+  if (!lastAIReply) return addMsg("sys", "Sunauna ko lagi AI reply chaina.");
+  speakText(lastAIReply);
+}
+
+function toggleMic() {
+  if (!SpeechRecognitionAPI) {
+    addMsg("sys", "Yo browser/WebView ma SpeechRecognition support chaina. Chrome ma kholera try gara ya type gara.");
+    return;
+  }
+
+  if (isListening && recognition) {
+    recognition.stop();
+    return;
+  }
+
+  stopSpeaking();
+  recognition = new SpeechRecognitionAPI();
+  recognition.lang = modeEl.value === "nepali" ? "ne-NP" : "en-US";
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onstart = () => {
+    isListening = true;
+    micBtn.textContent = "Stop";
+    micBtn.classList.add("listening");
+    addMsg("sys", `Mic ON (${recognition.lang}) — aba bola...`);
+  };
+
+  recognition.onresult = (event) => {
+    const transcript = event.results[0][0].transcript || "";
+    if (transcript.trim()) {
+      promptEl.value = transcript.trim();
+      sendMessage(true);
+    }
+  };
+
+  recognition.onerror = (e) => {
+    addMsg("sys", "Mic error: " + (e.error || "permission/service check gara"));
+  };
+
+  recognition.onend = () => {
+    isListening = false;
+    micBtn.textContent = "Mic";
+    micBtn.classList.remove("listening");
+  };
+
+  try {
+    recognition.start();
+  } catch (err) {
+    addMsg("sys", "Mic start bhayena: " + err.message);
+  }
+}
+
+function getKey() {
+  const saved = (localStorage.getItem("gemini_api_key") || "").trim();
+  if (saved) return saved;
+  return DEFAULT_KEY.trim();
+}
+
+function setApiKeyPrompt() {
+  const k = prompt("Afno Gemini API key (AQ...) hala:", getKey() === DEFAULT_KEY ? "" : getKey());
+  if (k !== null) {
+    localStorage.setItem("gemini_api_key", k.trim());
+    addMsg("sys", "API key save bhayo.");
+  }
+}
+
+function addMsg(cls, text) {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  div.textContent = text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function renderSaved() {
+  chatEl.innerHTML = "";
+  addMsg("sys", "Ready! Mic thichera bolna ya type garna sakchau.");
+  for (const m of history.slice(-16)) {
+    const txt = (m.parts || []).map(p => p.text || "").join("");
+    if (m.role === "model") lastAIReply = txt;
+    addMsg(m.role === "user" ? "user" : "ai", txt);
+  }
+}
+
+function clearChat() {
+  history = [];
+  lastAIReply = "";
+  localStorage.removeItem("ai_history");
+  stopSpeaking();
+  renderSaved();
+}
+
+function showTime() {
+  addMsg("ai", "Time: " + new Date().toLocaleString());
+}
+
+function showNotes() {
+  if (!notes.length) return addMsg("ai", "Kunai note chaina.");
+  addMsg("ai", "Saved Notes:\n" + notes.map((n, i) => `${i+1}. ${n}`).join("\n"));
+}
+
+function quickCmd(val) {
+  promptEl.value = val;
+  promptEl.focus();
+}
+
+function handleOffline(text) {
+  const low = text.toLowerCase().trim();
+  if (low === "time" || low === "date") {
+    return "Time: " + new Date().toLocaleString();
+  }
+  if (low === "notes") {
+    return notes.length ? "Saved Notes:\n" + notes.map((n, i) => `${i+1}. ${n}`).join("\n") : "Kunai note chaina.";
+  }
+  if (low.startsWith("note ")) {
+    const item = text.slice(5).trim();
+    if (!item) return "Lekha: note <kura>";
+    notes.push(item);
+    localStorage.setItem("ai_notes", JSON.stringify(notes));
+    return "Note save bhayo: " + item;
+  }
+  if (low.startsWith("calc ")) {
+    const expr = text.slice(5).trim();
+    if (!/^[0-9+\-*/().%\s]+$/.test(expr)) return "Numbers ra + - * / % ( ) matra use gara.";
+    try {
+      return "Result: " + Function('"use strict";return (' + expr + ')')();
+    } catch {
+      return "Calc error.";
+    }
+  }
+  return null;
+}
+
+async function fetchModels(key) {
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+  const data = await res.json();
+  if (data.error) throw new Error(data.error.message || "API error");
+  return (data.models || [])
+    .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map(m => m.name.replace("models/", ""))
+    .sort((a, b) => (a.includes("flash") ? 0 : 1) - (b.includes("flash") ? 0 : 1));
+}
+
+async function sendMessage(fromVoice = false) {
+  const text = promptEl.value.trim();
+  if (!text) return;
+  promptEl.value = "";
+  addMsg("user", text);
+
+  const off = handleOffline(text);
+  if (off !== null) {
+    lastAIReply = off;
+    addMsg("ai", off);
+    if (autoSpeak || fromVoice) speakText(off);
+    return;
+  }
+
+  const key = getKey();
+  if (!key || key === DEFAULT_KEY) {
+    addMsg("ai", "Pahila 'API Key' button thichera afno real Gemini API key rakhnu.");
+    return;
+  }
+
+  if (!navigator.onLine) {
+    addMsg("ai", "Offline cha. 'calc ...', 'note ...', 'notes', ya 'time' chalauna sakchau.");
+    return;
+  }
+
+  history.push({ role: "user", parts: [{ text }] });
+  const trimmed = history.slice(-12);
+
+  try {
+    const models = await fetchModels(key);
+    let reply = null;
+    let lastErr = "Model response aayena.";
+
+    for (const model of models.slice(0, 5)) {
+      const r = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: MODES[modeEl.value] }] },
+            contents: trimmed
+          })
+        }
+      );
+      const body = await r.json();
+      const cand = body.candidates && body.candidates[0];
+      const parts = cand && cand.content && cand.content.parts;
+      if (parts && parts.length) {
+        reply = parts.map(p => p.text || "").join("").trim();
+        if (reply) break;
+      }
+      if (body.error) lastErr = body.error.message || lastErr;
+    }
+
+    if (reply) {
+      history.push({ role: "model", parts: [{ text: reply }] });
+      localStorage.setItem("ai_history", JSON.stringify(history.slice(-24)));
+      lastAIReply = reply;
+      addMsg("ai", reply);
+      if (autoSpeak || fromVoice) speakText(reply);
+    } else {
+      history.pop();
+      addMsg("ai", "Error: " + lastErr);
+    }
+  } catch (err) {
+    history.pop();
+    addMsg("ai", "Network/API error: " + err.message);
+  }
+}
+
+promptEl.addEventListener("keydown", e => {
+  if (e.key === "Enter") sendMessage(false);
+});
+
+updateTtsBtn();
+renderSaved();
+</script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+rootProject.name = "HomeyAI"
+include(":app")
