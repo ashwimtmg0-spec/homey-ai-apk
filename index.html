@@ -123,16 +123,65 @@ function stopSpeaking() {
   }
 }
 
+function pickWarmVoice(langCode) {
+  if (!("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return null;
+  const lower = (langCode || "").toLowerCase();
+  const prefix = lower.slice(0, 2);
+
+  const scored = voices.map(v => {
+    let s = 0;
+    const vLang = (v.lang || "").toLowerCase();
+    const vName = (v.name || "").toLowerCase();
+    if (vLang === lower) s += 30;
+    else if (vLang.startsWith(prefix)) s += 20;
+    if (vName.includes("natural") || vName.includes("google") || vName.includes("neural") || vName.includes("enhanced")) s += 15;
+    if (!v.localService) s += 5;
+    return { v, s };
+  }).sort((a, b) => b.s - a.s);
+
+  return scored[0].s > 0 ? scored[0].v : voices[0];
+}
+
 function speakText(text) {
   if (!("speechSynthesis" in window) || !text) return;
-  stopSpeaking();
-  const clean = text.replace(/[*_`#]/g, "").slice(0, 600);
-  const utter = new SpeechSynthesisUtterance(clean);
+  if (typeof stopSpeaking === "function") stopSpeaking();
+
+  const clean = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[\u2000-\u3300\u{1F000}-\u{1FAFF}]/gu, " ")
+    .replace(/[*_`#~>-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return;
+
   const hasDevanagari = /[\u0900-\u097F]/.test(clean);
-  utter.lang = (modeEl.value === "nepali" || hasDevanagari) ? "ne-NP" : "en-US";
-  utter.rate = 1.0;
-  window.speechSynthesis.speak(utter);
+  const lang = (typeof modeEl !== "undefined" && modeEl.value === "nepali") || hasDevanagari ? "ne-NP" : "en-US";
+  const parts = (clean.match(/[^.!?।]+[.!?।]?/g) || [clean]).map(x => x.trim()).filter(Boolean).slice(0, 8);
+  const voice = pickWarmVoice(lang);
+
+  setTimeout(() => {
+    if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+    for (const seg of parts) {
+      const u = new SpeechSynthesisUtterance(seg);
+      u.lang = lang;
+      if (voice) u.voice = voice;
+      if (seg.trim().endsWith("?")) {
+        u.pitch = 1.12;
+        u.rate = 0.96;
+      } else if (seg.trim().endsWith("!")) {
+        u.pitch = 1.08;
+        u.rate = 1.02;
+      } else {
+        u.pitch = 0.98;
+        u.rate = 0.92;
+      }
+      window.speechSynthesis.speak(u);
+    }
+  }, 90);
 }
+
 
 function speakLastAI() {
   if (!lastAIReply) return addMsg("sys", "Sunauna ko lagi AI reply chaina.");
@@ -202,11 +251,101 @@ function setApiKeyPrompt() {
   }
 }
 
+
+function createThinkingBubble() {
+  const div = document.createElement("div");
+  div.className = "msg ai thinking";
+  div.textContent = "Thinking...";
+  div._thinkTimer = setTimeout(() => {
+    if (div.classList.contains("thinking")) {
+      div.textContent = "Hmm... sochdai chhu...";
+    }
+  }, 1800);
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return div;
+}
+
+async function typeIntoBubble(div, fullText) {
+  clearTimeout(div._thinkTimer);
+  div.classList.remove("thinking");
+  div.textContent = "";
+  const step = fullText.length > 400 ? 6 : 2;
+  for (let i = 0; i < fullText.length; i += step) {
+    div.textContent = fullText.slice(0, i + step);
+    chatEl.scrollTop = chatEl.scrollHeight;
+    await new Promise(r => setTimeout(r, 12));
+  }
+  div.textContent = fullText;
+  addSpeakBtn(div, () => fullText);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+function addSpeakBtn(el, getText) {
+  if (!el || el.querySelector(".homey-speak-btn")) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "homey-speak-btn";
+  b.textContent = "🔊 Sunau";
+  b.style.cssText = "display:inline-flex;align-items:center;gap:4px;margin-top:6px;margin-left:6px;padding:3px 9px;font-size:12px;border-radius:999px;border:1px solid #888;background:#222;color:#fff;cursor:pointer;";
+  b.onclick = (ev) => {
+    ev.stopPropagation();
+    const t = typeof getText === "function" ? getText() : el.innerText;
+    if (typeof speakText === "function") speakText(t);
+  };
+  el.appendChild(b);
+}
+
+function playEmotionSound(mood = "reply") {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    if (mood === "send") {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(520, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(680, ctx.currentTime + 0.08);
+      gain.gain.setValueAtTime(0.05, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.09);
+    } else if (mood === "care") {
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(440, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(392, ctx.currentTime + 0.18);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.20);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.20);
+    } else {
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(783.99, ctx.currentTime + 0.14);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.16);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(); osc.stop(ctx.currentTime + 0.16);
+    }
+  } catch (e) {}
+}
+
+function playCustomMp3(file = "./reply.mp3") {
+  try {
+    const audio = new Audio(file);
+    audio.volume = 0.65;
+    audio.play().catch(() => {});
+  } catch (e) {}
+}
+
 function addMsg(cls, text) {
   const div = document.createElement("div");
   div.className = "msg " + cls;
   div.textContent = text;
   chatEl.appendChild(div);
+  if (String(cls).includes("ai") && !String(cls).includes("thinking")) { addSpeakBtn(div, () => text); }
   chatEl.scrollTop = chatEl.scrollHeight;
 }
 
@@ -312,14 +451,15 @@ async function sendMessage(fromVoice = false) {
     let reply = null;
     let lastErr = "Model response aayena.";
 
-    for (const model of models.slice(0, 5)) {
+    const thinkBubble = createThinkingBubble();
+  for (const model of models.slice(0, 5)) {
       const r = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            system_instruction: { parts: [{ text: MODES[modeEl.value] }] },
+            system_instruction: { parts: [{ text: MODES[modeEl.value] + '  Kura garda ekdam apano, manchhe jasto feelings bhayeko sathi jasto bol. Dukha, thakai, ya tension cha bhane sahanshila ra care garera bol; khusi ya ramailo kura cha bhane saath ramayera bol; sallaha chahida chhoto, sajilo ra dil chhune tarikale bujha. Bolne tarika manchhe jasto natural, warm, ra emotional rakha. User khusi cha bhane saath deu, dukhi ya frustrated cha bhane empathy ra care dekhaau, risaayeko ya thakeko cha bhane shanta ra supportive bana. Lamo robotic lecture nadine, sathi jasto chhoto ra apano bhayera kura garne.' }] },
             contents: trimmed
           })
         }
