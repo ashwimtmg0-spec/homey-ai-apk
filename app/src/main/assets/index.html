@@ -497,5 +497,31 @@ promptEl.addEventListener("keydown", e => {
 updateTtsBtn();
 renderSaved();
 </script>
+
+<script>
+(function() {
+  if (window.AndroidTTS) {
+    const origSpeak = window.speakText;
+    window.speakText = function(text) {
+      if (!text) return;
+      try {
+        window.AndroidTTS.speak(String(text));
+      } catch (e) {
+        if (typeof origSpeak === "function") origSpeak(text);
+      }
+    };
+    const origStop = window.stopSpeaking;
+    window.stopSpeaking = function() {
+      try {
+        window.AndroidTTS.stop();
+      } catch (e) {}
+      if (typeof origStop === "function") {
+        try { origStop(); } catch (e) {}
+      }
+    };
+  }
+})();
+</script>
+
 </body>
 </html>
