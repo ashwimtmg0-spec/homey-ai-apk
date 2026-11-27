@@ -1,4 +1,5 @@
 name: Build APK
+
 on:
   push:
     branches: [ main ]
@@ -15,6 +16,62 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Generate random 3D glass app icon
+        run: |
+          python3 - <<'PY'
+          import os, random
+          from PIL import Image, ImageDraw, ImageFilter
+
+          palettes = [
+              ((14, 165, 233), (139, 92, 246), (255, 255, 255)),
+              ((16, 185, 129), (59, 130, 246), (240, 253, 250)),
+              ((244, 63, 94),  (251, 146, 60), (255, 250, 240)),
+              ((99, 102, 241),  (236, 72, 153), (248, 250, 252)),
+              ((20, 184, 166),  (168, 85, 247), (255, 255, 255)),
+          ]
+          c1, c2, hl = random.choice(palettes)
+          shape_mode = random.choice(["orb", "diamond", "ring"])
+
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+
+          for folder, sz in sizes.items():
+              out_dir = os.path.join("app/src/main/res", folder)
+              os.makedirs(out_dir, exist_ok=True)
+              img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              draw = ImageDraw.Draw(img)
+
+              # Gradient background circle/squircle
+              for y in range(sz):
+                  t = y / max(1, sz - 1)
+                  r = int(c1[0] * (1 - t) + c2[0] * t)
+                  g = int(c1[1] * (1 - t) + c2[1] * t)
+                  b = int(c1[2] * (1 - t) + c2[2] * t)
+                  draw.line([(0, y), (sz, y)], fill=(r, g, b, 255))
+
+              pad = int(sz * 0.22)
+              if shape_mode == "orb":
+                  draw.ellipse([pad, pad, sz - pad, sz - pad], fill=(255, 255, 255, 95), outline=(255, 255, 255, 210), width=max(2, sz // 32))
+              elif shape_mode == "diamond":
+                  cx, cy = sz // 2, sz // 2
+                  d = int(sz * 0.28)
+                  pts = [(cx, cy - d), (cx + d, cy), (cx, cy + d), (cx - d, cy)]
+                  draw.polygon(pts, fill=(255, 255, 255, 110), outline=(255, 255, 255, 220))
+              else:
+                  w = max(4, sz // 10)
+                  draw.ellipse([pad, pad, sz - pad, sz - pad], outline=(255, 255, 255, 220), width=w)
+
+              # Top specular highlight
+              draw.ellipse([int(sz * 0.18), int(sz * 0.10), int(sz * 0.82), int(sz * 0.42)], fill=(hl[0], hl[1], hl[2], 80))
+
+              for name in ("ic_launcher.png", "ic_launcher_round.png"):
+                  img.save(os.path.join(out_dir, name))
+          PY
       - name: Configure Android SDK path
         run: echo "sdk.dir=/usr/local/lib/android/sdk" > local.properties
       - name: Build Debug APK
