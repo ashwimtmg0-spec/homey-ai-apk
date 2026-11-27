@@ -3,7 +3,7 @@ buildscript {
         google()
         mavenCentral()
     }
-}
-plugins {
-    id 'com.android.application' version '8.5.2' apply false
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.5.2'
+    }
 }
