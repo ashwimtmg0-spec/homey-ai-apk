@@ -823,5 +823,84 @@ renderSaved();
   }
 </style>
 
+
+<style id="homey-reply-light-fix">
+  /* Target reply/bot/ai/assistant bubbles regardless of class or inline background */
+  [class*="bot"], [class*="ai"], [class*="reply"], [class*="assistant"],
+  [class*="response"], [class*="msg"], [class*="bubble"], [class*="message"] {
+    background-image: linear-gradient(155deg, #ffffff 0%, #f3f8ff 65%, #e6f0ff 100%) !important;
+    color: #000000 !important;
+    border: 1px solid #cbd5e1 !important;
+    border-radius: 20px !important;
+    box-shadow:
+      0 8px 18px -6px rgba(15, 23, 42, 0.14),
+      0 2px 5px rgba(15, 23, 42, 0.06),
+      inset 0 1.5px 1px #ffffff !important;
+  }
+
+  /* Keep user bubble distinct soft ice-blue while readable in black */
+  [class*="user"] {
+    background-image: linear-gradient(155deg, #e0f2fe 0%, #bae6fd 100%) !important;
+    color: #000000 !important;
+  }
+
+  [class*="bot"] *, [class*="ai"] *, [class*="reply"] *, [class*="assistant"] *,
+  [class*="response"] *, [class*="msg"] *, [class*="bubble"] *, [class*="message"] * {
+    color: #000000 !important;
+  }
+
+  /* Keep buttons inside bubbles crisp and light */
+  [class*="bot"] button, [class*="ai"] button, [class*="reply"] button,
+  [class*="message"] button, [class*="bubble"] button {
+    background: linear-gradient(180deg, #ffffff 0%, #eef4ff 100%) !important;
+    color: #000000 !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+</style>
+
+<script id="homey-reply-light-script">
+(function() {
+  function isDarkRgb(rgbStr) {
+    if (!rgbStr) return false;
+    const m = rgbStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+    if (!m) return false;
+    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return lum < 115;
+  }
+
+  function fixDarkBubbles() {
+    const nodes = document.querySelectorAll("div, p, span, article, section, li");
+    nodes.forEach(el => {
+      if (el.id === "homeySettingsBackdrop" || el.id === "homeySettingsModal") return;
+      const cs = window.getComputedStyle(el);
+      const inlineBg = (el.style && el.style.backgroundColor) || "";
+      if (isDarkRgb(cs.backgroundColor) || isDarkRgb(inlineBg)) {
+        el.style.setProperty("background", "linear-gradient(155deg, #ffffff 0%, #f3f8ff 65%, #e6f0ff 100%)", "important");
+        el.style.setProperty("color", "#000000", "important");
+        el.style.setProperty("border", "1px solid #cbd5e1", "important");
+        el.style.setProperty("border-radius", "20px", "important");
+        el.style.setProperty("box-shadow", "0 8px 18px -6px rgba(15, 23, 42, 0.14), inset 0 1.5px 1px #ffffff", "important");
+      }
+      if (isDarkRgb(cs.color)) {
+        el.style.setProperty("color", "#000000", "important");
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", fixDarkBubbles);
+  } else {
+    fixDarkBubbles();
+  }
+
+  const observer = new MutationObserver(fixDarkBubbles);
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class"] });
+  }
+  setInterval(fixDarkBubbles, 600);
+})();
+</script>
+
 </body>
 </html>
